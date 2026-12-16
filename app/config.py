@@ -53,7 +53,7 @@ def parse_fixed_barriers(raw: str) -> Dict[str, Tuple[float, float]]:
 @dataclass
 class StakingConfig:
     # "xml_martingale" (the XML's ladder) or "fixed"
-    mode: str = field(default_factory=lambda: os.getenv("STAKING_MODE", "xml_martingale"))
+    mode: str = field(default_factory=lambda: (os.getenv("STAKING_MODE") or "xml_martingale").strip())
     # [XML] First Stake = 1
     first_stake: float = float(os.getenv("FIRST_STAKE", "1.0"))
     minimum_stake: float = float(os.getenv("STAKING_MINIMUM_STAKE", "0.35"))

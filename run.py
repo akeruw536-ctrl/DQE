@@ -171,7 +171,10 @@ class Bot:
                              f"each minute with QE's own conditions (market scan, regime, calm score, drift) + "
                              f"60-min trend |z| >= {self.cfg.directional_min_z:g}, "
                              f"{self.cfg.directional_duration_minutes}m holds, one at a time per index"
-                             + (f", stake {self.cfg.directional_stake}" if self.cfg.directional_mode == "live" else ""))
+                             + ("" if not self.cfg.ends_between_enabled else
+                                (f", stake {self.cfg.directional_stake}" if self.cfg.directional_mode == "live" else ""))
+                             + (f" | stakes follow the ladder {self.staking.ladder()}"
+                                if not self.cfg.ends_between_enabled and hasattr(self.staking, "ladder") else ""))
         if self.cfg.directional_mode != "off":
             self._spawn(self._directional_loop(), "directional-resolver")
             self.logger.info(f"DIRECTIONAL COMPANION: {self.cfg.directional_mode} on {self.cfg.directional_symbols} "
@@ -648,7 +651,15 @@ class Bot:
         """Quote (always, so the payout is real) and, in live mode, buy one
         Rise/Fall; record it in the `directional` table either way."""
         c = self.cfg
-        stake = round(max(c.directional_stake, c.staking.minimum_stake), 2)
+        streak = None
+        if c.ends_between_enabled:
+            # companion next to QE's Ends Between trades: fixed stake, never QE's ladder
+            stake = round(max(c.directional_stake, c.staking.minimum_stake), 2)
+        else:
+            # [DQE] QE's staking engine (FIRST_STAKE, MARTINGALE_FACTOR/LEVEL, STAKING_MAXIMUM_STAKE,
+            # STAKING_MODE) on DQE's own losing streak: up after a loss, back to the first stake after a win
+            streak = self.storage.directional_consecutive_losses(c.directional_mode)
+            stake = round(max(self.staking.stake_for(consecutive_losses=streak), c.staking.minimum_stake), 2)
         if c.max_daily_exposure > 0:
             staked = self.storage.directional_stake_since(utc_day_start(), c.directional_mode)
             if staked + stake > c.max_daily_exposure:
@@ -678,7 +689,8 @@ class Bot:
             row["expires_at"] = row["opened_at"] + d * 60
         self.storage.record_directional(row)
         self.logger.info(f"{symbol} DIRECTIONAL ({trigger}, {c.directional_mode}) {call.side} {d}m {note}: "
-                         f"{call.reason}" + (f" | payout {mult:.3f}x" if mult else ""))
+                         f"{call.reason}" + (f" | payout {mult:.3f}x" if mult else "")
+                         + f" | stake {stake}" + (f" (loss streak {streak})" if streak is not None else ""))
 
     async def _standalone_loop(self):
         """Standalone Rise/Fall on DIRECTIONAL_STANDALONE_SYMBOLS: once per

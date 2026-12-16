@@ -159,6 +159,9 @@ class StandaloneClient(FakeClient):
 
 
 def _run_standalone(bot, seconds=0.3):
+    into = time.time() % 60
+    if into < 2.2:                     # the loop waits 2s into each minute for the candle to close
+        time.sleep(2.2 - into)
     async def go():
         bot._stop = asyncio.Event()
         task = asyncio.create_task(bot._standalone_loop())
@@ -257,3 +260,21 @@ def test_dqe_runs_directional_only_and_its_session_counts_directional_pnl(make_b
     bot._session_cache = None
     status, pnl = bot._session()
     assert pnl == -1.0 and status == "STOP"                            # stop-loss halts directional trading
+
+
+def test_dqe_stake_follows_the_martingale_on_directional_losses(make_bot, monkeypatch):
+    _qe_says(monkeypatch, True)
+    bot = _standalone_bot(make_bot, ["1HZ75V"])
+    first = bot.staking.stake_for(consecutive_losses=0)
+    now = time.time()
+    for i in range(2):                                                 # two settled losses
+        bot.storage.record_directional({"symbol": "1HZ90V", "side": "RISE", "mode": "live", "stake": 1.0,
+                                        "opened_at": now, "expires_at": now, "trigger": "standalone"})
+        bot.storage.settle_directional(bot.storage.open_directional()[0]["id"], "LOSS", -1.0)
+    _run_standalone(bot)
+    row = bot.storage.open_directional()[0]
+    assert row["stake"] == round(max(bot.staking.stake_for(consecutive_losses=2),
+                                     bot.cfg.staking.minimum_stake), 2)
+    assert row["stake"] > first
+    bot.storage.settle_directional(row["id"], "WIN", 0.9)              # a win resets the ladder
+    assert bot.storage.directional_consecutive_losses("live") == 0

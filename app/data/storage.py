@@ -442,6 +442,20 @@ class Storage:
             ).scalar()
         return float(v or 0.0)
 
+    def directional_consecutive_losses(self, mode: str) -> int:
+        """[DQE] Current losing streak of settled directional trades (newest first)."""
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                select(directional.c.result).where(directional.c.mode == mode)
+                .where(directional.c.result.in_(["WIN", "LOSS"])).order_by(directional.c.id.desc()).limit(200)
+            ).all()
+        n = 0
+        for (r,) in rows:
+            if r != "LOSS":
+                break
+            n += 1
+        return n
+
     def directional_summary(self) -> Dict[str, Any]:
         """Per index and mode: settled calls, win rate, flat-stake P&L."""
         with self.engine.begin() as conn:
